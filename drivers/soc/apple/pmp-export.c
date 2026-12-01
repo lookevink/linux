@@ -274,11 +274,12 @@ static int apple_pmp_resume_early(struct device *dev)
 		bool stopped = apple_sleep_coproc_stopped(dev);
 		int wake_err = apple_sleep_coproc_wake_error(dev);
 
+		/* Keep the coprocessor stopped and RX held until a real wake restores power. */
+		if (wake_err)
+			return pm_resume_via_firmware() ? wake_err : 0;
+
 		pmp_commit_used = false;
 		apple_sleep_coproc_set_ready(dev, false);
-		/* The PMP registers are inaccessible until its power words are on. */
-		if (pm_resume_via_firmware() && wake_err)
-			return wake_err;
 		if (!pm_resume_via_firmware() && !stopped) {
 			if (pmp_rx_held) {
 				pmp_rx_held = false;

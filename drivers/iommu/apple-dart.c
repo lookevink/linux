@@ -480,6 +480,7 @@ struct apple_dart {
 	/* Powered down by its DCP across a real sleep: see apple_dart_host_power_on(). */
 	u32 host_off_slept : 1;
 	bool commands_gated;
+	bool t6030_pmp;
 	/* TLB commands written, counted under the lock: see apple_dart_t8110_tlb_wait(). */
 	unsigned long tlb_commands;
 	/* A locked DART a display subsystem scans out through: apple_dart_display_scanout(). */
@@ -6376,6 +6377,8 @@ static int apple_dart_probe(struct platform_device *pdev)
 		return ret;
 
 	dart->dev = dev;
+	dart->t6030_pmp = res && res->start == 0x350300000ULL &&
+			  of_device_is_compatible(dev->of_node, "apple,t6030-dart");
 	dart->hw = of_device_get_match_data(dev);
 	dart->tunneled = tunneled;
 	/* Streams 0-2 of the AVD instance, the ones the decoder uses. */
@@ -8371,6 +8374,8 @@ static int apple_dart_system_suspend(struct device *dev)
 {
 	struct apple_dart *dart = dev_get_drvdata(dev);
 
+	if (dart->t6030_pmp && READ_ONCE(dart->commands_gated))
+		return 0;
 	if (!dart->live_mtp)
 		return pm_suspend_via_firmware() ? 0 : pm_runtime_force_suspend(dev);
 	/*
@@ -8393,6 +8398,8 @@ static int apple_dart_system_resume(struct device *dev)
 {
 	struct apple_dart *dart = dev_get_drvdata(dev);
 
+	if (dart->t6030_pmp && READ_ONCE(dart->commands_gated))
+		return 0;
 	if (!dart->live_mtp)
 		return pm_suspend_via_firmware() ? 0 : pm_runtime_force_resume(dev);
 	if (!dart->live_mtp_sleep)
@@ -8415,7 +8422,7 @@ static __maybe_unused int apple_dart_sys_suspend_noirq(struct device *dev)
 		return 0;
 	}
 	/* Kept running by .suspend above: no runtime suspend, which refuses a live MTP. */
-	if (dart->live_mtp_sleep)
+	if (dart->live_mtp_sleep || (dart->t6030_pmp && READ_ONCE(dart->commands_gated)))
 		return 0;
 
 	return pm_suspend_via_firmware() ? pm_runtime_force_suspend(dev) : 0;
@@ -8431,6 +8438,21 @@ static __maybe_unused int apple_dart_sys_resume_noirq(struct device *dev)
 	}
 	if (dart->live_mtp_sleep)
 		return 0;
+	if (dart->t6030_pmp) {
+		int ret = apple_sleep_pmp_wake_error();
+
+		/*
+		 * Keep the original suspend snapshot and runtime PM reference
+		 * until a later firmware wake restores the PMP power words.
+		 */
+		if (ret) {
+			scoped_guard(spinlock_irqsave, &dart->lock)
+				WRITE_ONCE(dart->commands_gated, true);
+			return pm_resume_via_firmware() ? ret : 0;
+		}
+		scoped_guard(spinlock_irqsave, &dart->lock)
+			WRITE_ONCE(dart->commands_gated, false);
+	}
 	return pm_suspend_via_firmware() ? apple_dart_resume_noirq(dev) : 0;
 }
 
