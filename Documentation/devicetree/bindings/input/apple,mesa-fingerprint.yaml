@@ -21,10 +21,23 @@ description: |
 
 allOf:
   - $ref: /schemas/spi/spi-peripheral-props.yaml#
+  - if:
+      properties:
+        compatible:
+          not:
+            contains:
+              const: apple,j516s-mesa
+    then:
+      required:
+        - firmware-name
 
 properties:
   compatible:
-    const: apple,mesa-fingerprint
+    oneOf:
+      - const: apple,mesa-fingerprint
+      - items:
+          - const: apple,j516s-mesa
+          - const: apple,mesa-fingerprint
 
   reg:
     maxItems: 1
@@ -76,7 +89,6 @@ properties:
 required:
   - compatible
   - reg
-  - firmware-name
 
 oneOf:
   - required:

@@ -1,0 +1,94 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/soc/apple/apple,t6030-sleep.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Apple T6030 firmware suspend controller
+
+maintainers:
+  - Diljit Singh <hey@djdev.me>
+
+description:
+  Power manager, memory controller, CPU and wake register windows used for
+  firmware suspend on the Apple T6030 SoC.
+
+properties:
+  compatible:
+    const: apple,t6030-sleep
+
+  reg:
+    minItems: 18
+    maxItems: 18
+
+  reg-names:
+    items:
+      - const: ps
+      - const: pwrgate
+      - const: cpu-start
+      - const: cllt
+      - const: cluster
+      - const: commit
+      - const: wdt
+      - const: wake
+      - const: spmi
+      - const: ps-aon
+      - const: spmi-a0
+      - const: clk-mux
+      - const: clk-perf
+      - const: ps-gpu
+      - const: amcc0
+      - const: amcc1
+      - const: dcs0
+      - const: ptd
+
+  apple,display-coprocessors:
+    $ref: /schemas/types.yaml#/definitions/phandle-array
+    maxItems: 3
+    description: Internal and external display coprocessors in display order.
+
+  apple,pcie-host:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description: General-purpose PCIe host restored during firmware resume.
+
+  apple,pinctrl:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description: AP pin controller whose state is lost in firmware sleep.
+
+  apple,debug-port:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description: USB-PD controller connected to the sleep debug port.
+
+  apple,wake-enable:
+    $ref: /schemas/types.yaml#/definitions/uint32-array
+    minItems: 1
+    maxItems: 32
+    description: AP wake-source indices enabled by the board description.
+
+  apple,smc-sleep-policy:
+    $ref: /schemas/types.yaml#/definitions/uint32-array
+    minItems: 6
+    maxItems: 6
+    description:
+      The SMC pmVC value, followed by the delays in microseconds from the
+      sleep warning to pmVC, pmVC to SLPA, SLPA to AP idle, AP idle to the
+      sleep timer, and the wake notice to pmVC.
+
+patternProperties:
+  '^apple,seq-(prepare|notice|commit|wake-early|wake)$':
+    $ref: /schemas/types.yaml#/definitions/uint32-matrix
+    items:
+      minItems: 4
+      maxItems: 4
+    description:
+      Ordered register operations. Each operation specifies an opcode, a
+      register-window index, a byte offset and an operand.
+
+required:
+  - compatible
+  - reg
+  - reg-names
+  - apple,wake-enable
+  - apple,smc-sleep-policy
+
+additionalProperties: false
