@@ -129,6 +129,7 @@ struct apple_spmi {
 	int irq;
 	bool notify_irq;
 	bool notify_parked;
+	bool keep_pending;
 	bool prev_fail;
 };
 
@@ -531,8 +532,16 @@ static void apple_spmi_irq_handler(struct irq_desc *desc)
 		handled = true;
 	}
 	/* Other queues' responses, such as the sleep's own commands at the debug link's cut. */
-	if (val & ~BIT(notify % 32)) {
-		writel(val & ~BIT(notify % 32), spmi->regs + spmi->hw->irq_ack + (notify / 32) * 4);
+	val &= ~BIT(notify % 32);
+	if (val && spmi->keep_pending) {
+		u32 enabled = readl(spmi->regs + spmi->hw->irq_mask + (notify / 32) * 4);
+
+		/* The sleep driver can enable controller sources outside this driver. */
+		held |= !!(val & ~enabled);
+		val &= enabled;
+	}
+	if (val) {
+		writel(val, spmi->regs + spmi->hw->irq_ack + (notify / 32) * 4);
 		handled = true;
 	}
 
@@ -549,6 +558,15 @@ static void apple_spmi_irq_handler(struct irq_desc *desc)
 		 * pending for its unmask: it isn't a bad interrupt either.
 		 */
 		stray = val & ~spmi->irq_used[offset / sizeof(val)];
+		if (stray && spmi->keep_pending) {
+			void __iomem *mask = spmi->regs + spmi->hw->irq_mask + offset;
+			u64 enabled = readl(mask);
+
+			enabled |= (u64)readl(mask + 4) << 32;
+
+			held |= !!(stray & ~enabled);
+			stray &= enabled;
+		}
 		if (stray) {
 			writel(lower_32_bits(stray), spmi->regs + spmi->hw->irq_ack + offset);
 			writel(upper_32_bits(stray), spmi->regs + spmi->hw->irq_ack + offset + 4);
@@ -613,8 +631,11 @@ static int apple_spmi_init_irq(struct platform_device *pdev,
 	for (size_t offset = 0; offset < spmi->num_irqs / 8 + (spmi->hw->legacy_irqs ? 4 : 0);
 	     offset += 4) {
 		writel(0, spmi->regs + spmi->hw->irq_mask + offset);
-		writel(U32_MAX, spmi->regs + spmi->hw->irq_ack + offset);
+		if (!spmi->keep_pending)
+			writel(U32_MAX, spmi->regs + spmi->hw->irq_ack + offset);
 	}
+	if (spmi->keep_pending)
+		apple_spmi_irq_ack_raw(spmi, spmi->num_irqs);
 
 	spmi->irqd = devm_irq_domain_instantiate(&pdev->dev, &info);
 	if (IS_ERR(spmi->irqd))
@@ -732,6 +753,8 @@ static int apple_spmi_probe(struct platform_device *pdev)
 	if (!spmi->hw)
 		return -EINVAL;
 	spmi->num_irqs = spmi->hw->num_irqs;
+	spmi->keep_pending = of_device_is_compatible(pdev->dev.of_node,
+						     "apple,t6030-spmi");
 	if (spmi->hw->legacy_irqs) {
 		u32 response_vector;
 

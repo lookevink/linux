@@ -528,7 +528,8 @@ static int macsmc_gpio_probe(struct platform_device *pdev)
 	smcgp->j700_pcio = of_machine_is_compatible("apple,j700") &&
 				device_is_compatible(&pdev->dev, "apple,smc-gpio");
 	smcgp->j713 = apple_t8132_managed_radio() ||
-		      of_machine_is_compatible("apple,j716s");
+		      of_machine_is_compatible("apple,j716s") ||
+		      device_property_read_bool(&pdev->dev, "apple,radio-reg-on-template");
 	mutex_init(&smcgp->j713_reg_on_lock);
 	ret = macsmc_gpio_parse_templates(smcgp);
 	if (ret)
