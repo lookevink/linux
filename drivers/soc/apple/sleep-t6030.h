@@ -25,6 +25,8 @@ static void t6030_t336_undo(struct apple_sleep *s);
 /* What the wake puts back: each word B25 lowered, as read just before */
 static u32 t336_saved[ARRAY_SIZE(t336_lower_order)];
 static u32 t336_lowered;
+static u32 t336_extra_saved[ARRAY_SIZE(t336_all)];
+static DECLARE_BITMAP(t336_extra_lowered, ARRAY_SIZE(t336_all));
 
 /* ============================================================================
  * T6030 register offsets and constants
@@ -1769,13 +1771,37 @@ static void t6030_t336_at_display_off(struct apple_sleep *s)
 		 on_bad, auto_bad);
 }
 
-/* Last of .pre_commit: the lowering, then the parity check of every word of the table */
+/*
+ * Last of .pre_commit: lower any remaining active OFF-target domains (such as
+ * AES, ISP_SYS, or SCODEC held out of genpd unused power-off by unbound DT
+ * consumers) in child-before-parent order, then apply t336_lower_order.
+ */
 static void t6030_t336_at_commit(struct apple_sleep *s)
 {
 	unsigned int i;
+	int j;
 
 	if (!t336_on())
 		return;
+	bitmap_zero(t336_extra_lowered, ARRAY_SIZE(t336_all));
+	for (j = ARRAY_SIZE(t336_all) - 1; j >= 0; j--) {
+		const struct t336_ps *w = &t336_all[j];
+		void __iomem *r;
+		u32 v;
+
+		if (w->group || (w->mac & GENMASK(3, 0)))
+			continue;
+		r = t336_reg(w->pa);
+		if (!r)
+			continue;
+		v = readl(r);
+		if (!(v & GENMASK(3, 0)) && !FIELD_GET(PS_ACTUAL, v))
+			continue;
+		t336_extra_saved[j] = v;
+		__set_bit(j, t336_extra_lowered);
+		t336_set(w);
+		readl_poll_timeout_atomic(r, v, !FIELD_GET(PS_ACTUAL, v), 1, 1000);
+	}
 	for (i = 0; i < ARRAY_SIZE(t336_lower_order); i++) {
 		const struct t336_ps *w = &t336_all[t336_lower_order[i]];
 		void __iomem *r = t336_reg(w->pa);
@@ -3420,6 +3446,25 @@ static void t6030_t336_undo(struct apple_sleep *s)
 					  1, 1000);
 	}
 	t336_lowered = 0;
+	{
+		unsigned long bit;
+
+		for_each_set_bit(bit, t336_extra_lowered, ARRAY_SIZE(t336_all)) {
+			const struct t336_ps *w = &t336_all[bit];
+			void __iomem *r = t336_reg(w->pa);
+			u32 v;
+
+			if (!r)
+				continue;
+			v = readl(r);
+			writel((v & ~T336_BITS) | (t336_extra_saved[bit] & T336_BITS), r);
+			readl_poll_timeout_atomic(r, v,
+						  FIELD_GET(PS_ACTUAL, v) ==
+							  (t336_extra_saved[bit] & GENMASK(3, 0)),
+						  1, 1000);
+		}
+		bitmap_zero(t336_extra_lowered, ARRAY_SIZE(t336_all));
+	}
 	if (t336_on())
 		for (i = 0; i < ARRAY_SIZE(t336_on_order); i++)
 			t336_set(&t336_all[t336_on_order[i]]);
